@@ -7,6 +7,18 @@ const AREAS={
  finances:{label:'Finances',icon:'💰',color:'#37a679',rep:'Check today’s spending',cue:'Record one transaction or review your weekly plan.',prompt:'Help me make a 10-minute budget check-in.'},
  habits:{label:'Habits',icon:'🌱',color:'#4b92d7',rep:'Move for ten minutes',cue:'A short walk counts.',prompt:'Make my next habit easier to start.'}
 };
+const OUTFITS={
+ original:{name:'Trailgreen',icon:'✦',cost:0},
+ ember:{name:'Ember',icon:'☀',cost:25},
+ aurora:{name:'Aurora',icon:'☾',cost:60},
+ royal:{name:'Royal',icon:'♛',cost:100}
+};
+const MILESTONES=[
+ {id:'first',name:'First Steps',icon:'✦',description:'Complete your first rep',coins:10,ready:()=>activeSet().size>0},
+ {id:'level',name:'Trailblazer',icon:'⚑',description:'Reach level 2',coins:20,ready:()=>level()>=2},
+ {id:'streak',name:'Steady Flame',icon:'🔥',description:'Build a 3-day streak',coins:30,ready:()=>streak()>=3},
+ {id:'areas',name:'Well Rounded',icon:'◈',description:'Complete a rep in all five life areas',coins:40,ready:()=>Object.keys(AREAS).every(area=>S.history.some(entry=>entry.area===area))}
+];
 const $=s=>document.querySelector(s), esc=(s='')=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dateKey=(d=new Date())=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const dateShift=(n,d=new Date())=>{let x=new Date(d);x.setDate(x.getDate()+n);return x;};
@@ -15,7 +27,7 @@ const DAY=()=>dateKey(), GUEST='habiction-state-v2';
 const id=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const starter=()=>Object.keys(AREAS).map((area,i)=>({id:'starter-'+area,area,name:AREAS[area].rep,meta:AREAS[area].cue,xp:20+(i===0?5:0),done:false,frequency:'daily',minutes:area==='job'?25:10}));
 const hello={who:'bot',text:'As-salamu alaykum. Pick what you want to work on, or tell me where you’re stuck.'};
-const base=()=>({version:3,date:DAY(),name:'Akmal',tasks:starter(),xp:0,history:[],claimed:false,journal:[],ledger:[],messages:[hello],sound:false,haptics:false,notify:false,reminderTime:'08:00',reminderDays:[0,1,2,3,4,5,6],reminderStamp:'',goal:3,focus:{}});
+const base=()=>({version:3,date:DAY(),name:'Akmal',tasks:starter(),xp:0,history:[],claimed:false,journal:[],ledger:[],messages:[hello],sound:false,haptics:false,notify:false,reminderTime:'08:00',reminderDays:[0,1,2,3,4,5,6],reminderStamp:'',goal:3,focus:{},rewards:{},outfits:['original'],outfit:'original'});
 function storageRead(key){try{return JSON.parse(localStorage.getItem(key))}catch{return null}}
 function normal(raw){
  const b=base();if(!raw||typeof raw!=='object')return b;
@@ -27,6 +39,9 @@ function normal(raw){
  if(!t.focus||typeof t.focus!=='object')t.focus={};
  if(!Number.isFinite(t.xp)||t.xp<0)t.xp=0;
  if(![1,2,3,4,5].includes(t.goal))t.goal=3;
+ if(!t.rewards||typeof t.rewards!=='object'||Array.isArray(t.rewards))t.rewards={};
+ t.outfits=['original',...Object.keys(OUTFITS).filter(id=>id!=='original'&&Array.isArray(t.outfits)&&t.outfits.includes(id))];
+ if(!t.outfits.includes(t.outfit))t.outfit='original';
  resetDay(t);
  return t;
 }
@@ -42,10 +57,43 @@ const target=()=>Math.min(S.goal,dueTasks().length);
 const level=()=>Math.floor(Math.sqrt(S.xp/100))+1;
 const ranks=['First Steps','Trailblazer','Builder','Pathfinder','Steady Flame','Momentum Master'];
 const rank=()=>ranks[Math.min(level()-1,ranks.length-1)];
+const trail=ranks.map((name,index)=>({at:index**2*100,name:index===0?'Start the trail':name}));
 const levelBar=()=>{let l=level(),a=(l-1)**2*100,b=l**2*100;return Math.min(100,Math.round((S.xp-a)/(b-a)*100))};
 const activeSet=()=>new Set(S.history.filter(x=>x?.date&&x.kind!=='chest').map(x=>x.date));
 function streak(){let seen=activeSet(),n=seen.has(DAY())?0:1,count=0;while(seen.has(dateKey(dateShift(-n)))){n++;count++;}return count;}
 const points=()=>S.history.filter(x=>x?.date===DAY()).reduce((a,x)=>a+(Number(x.xp)||0),0);
+const hasReward=id=>Object.hasOwn(S.rewards,id);
+const coins=()=>Object.values(S.rewards).reduce((total,value)=>total+(Number.isSafeInteger(value)&&value>0?value:0),0)
+ -S.outfits.reduce((total,id)=>total+OUTFITS[id].cost,0);
+function weeklyQuest(){
+ const today=new Date(),monday=dateShift(-((today.getDay()+6)%7),today);
+ const days=Array.from({length:7},(_,i)=>dateKey(dateShift(i,monday)));
+ const active=activeSet();
+ return {id:'week-'+days[0],count:days.filter(day=>active.has(day)&&day<=DAY()).length};
+}
+function earnReward(id,amount){
+ if(hasReward(id))return false;
+ S.rewards[id]=amount;
+ return true;
+}
+function claimReward(id){
+ if(resetDay(S)){save();render();}
+ const week=weeklyQuest(),badge=MILESTONES.find(item=>item.id===id);
+ const amount=id===week.id&&week.count>=4?30:badge?.ready()?badge.coins:0;
+ if(!amount||!earnReward(id,amount))return;
+ save();render();feedback();announce(`+${amount} coins`);
+}
+function equipOutfit(id){
+ if(!Object.hasOwn(OUTFITS,id)||S.outfit===id)return;
+ const outfit=OUTFITS[id],owned=S.outfits.includes(id);
+ if(!owned&&coins()<outfit.cost)return;
+ if(!owned)S.outfits.push(id);
+ S.outfit=id;
+ save();render();announce(`${outfit.name} equipped`);
+}
+function pip(outfit=S.outfit){
+ return `<div class="pip-scene" aria-hidden="true"><span class="pip-spark">✦</span><div class="mascot pip-${outfit}"><span class="pip-face"></span><span class="pip-mark">${OUTFITS[outfit].icon}</span></div></div>`;
+}
 function btn(label,action,cls=''){return `<button type="button" class="btn ${cls}" data-act="${esc(action)}">${esc(label)}</button>`;}
 function bar(n,label){return `<div class="bar" role="progressbar" aria-label="${esc(label)}" aria-valuenow="${n}" aria-valuemin="0" aria-valuemax="100"><span style="width:${n}%"></span></div>`;}
 function lead(title,sub,tag='Your next move'){return `<header class="lead"><div class="eyebrow">${tag}</div><h1>${title}</h1><p class="muted">${sub}</p></header>`;}
@@ -65,21 +113,31 @@ function toggle(tid){
   save();announce('Completion undone');}
  render();
 }
-function claim(){if(!target()||wins()<target()||S.claimed)return;S.claimed=true;S.xp+=40;S.history.push({id:'chest-'+DAY(),date:DAY(),xp:40,kind:'chest'});save();render();feedback();announce('Chest unlocked · +40 XP');}
+function claim(){
+ if(resetDay(S)){save();render();}
+ if(!target()||wins()<target()||S.claimed)return;
+ S.claimed=true;S.xp+=40;
+ S.history.push({id:'chest-'+DAY(),date:DAY(),xp:40,kind:'chest'});
+ const bonus=earnReward('chest-'+DAY(),15);
+ save();render();feedback();announce(bonus?'Chest opened · +40 XP · +15 coins':'Chest opened · +40 XP');
+}
 function openDialog(title,content){dialog?.close();dialog?.remove();dialog=document.createElement('dialog');dialog.className='dialog';dialog.setAttribute('aria-labelledby','dialog-title');dialog.innerHTML=`<div class="row"><h2 id="dialog-title">${title}</h2><button class="iconbtn" type="button" data-act="close" aria-label="Close dialog">×</button></div>${content}`;document.body.append(dialog);dialog.showModal();}
 const status=(note='',warn=false)=>`<p class="status tiny ${warn?'warning':'muted'}" role="status">${esc(note)}</p>`;
 function shell(content){
  const g=window.HabGoogle?.getStatus();
  $('main')?.removeAttribute('aria-busy');
- $('#app').innerHTML=`<main class="shell" id="main"><header class="top row"><div class="brand"><i aria-hidden="true">✦</i> Habiction</div><div class="wrap"><span class="pill" aria-label="${streak()} day streak">🔥 ${streak()}</span><span class="pill">${S.xp.toLocaleString()} XP</span><button class="iconbtn" type="button" data-act="settings" aria-label="Account and settings">${g?.connected?'●':'⚙'}</button></div></header>${content}</main><nav class="nav" aria-label="Main navigation">${[['today','Today','⌂'],['areas','Life','◈'],['path','Path','⚑'],['coach','Coach','✦'],['plan','Plan','▦']].map(([k,name,s])=>`<button data-act="nav:${k}" ${view===k?'aria-current="page"':''}><span aria-hidden="true">${s}</span>${name}</button>`).join('')}</nav>`;
+ $('#app').innerHTML=`<main class="shell" id="main"><header class="top row"><div class="brand"><i aria-hidden="true">✦</i> Habiction</div><div class="wrap"><span class="pill" aria-label="${streak()} day streak">🔥 ${streak()}</span><span class="pill hud-xp">${S.xp.toLocaleString()} XP</span><button class="pill hud-coins" data-act="nav:rewards" aria-label="Rewards, ${coins()} coins">● ${coins()}</button><button class="iconbtn" type="button" data-act="settings" aria-label="Account and settings">${g?.connected?'●':'⚙'}</button></div></header>${content}</main><nav class="nav" aria-label="Main navigation">${[['today','Today','⌂'],['areas','Life','◈'],['path','Map','⚑'],['rewards','Rewards','★'],['coach','Coach','✦'],['plan','Plan','▦']].map(([k,name,s])=>`<button data-act="nav:${k}" ${view===k?'aria-current="page"':''}><span aria-hidden="true">${s}</span>${name}</button>`).join('')}</nav>`;
 }
 function taskLine(t){return `<div class="rep"><button type="button" class="complete" data-act="tick:${esc(t.id)}" aria-pressed="${!!t.done}"><span class="badge" aria-hidden="true">${t.done?'✓':AREAS[t.area].icon}</span><span><span class="name">${esc(t.name)}</span><small>${esc(t.meta||AREAS[t.area].label)}${t.minutes?' · '+esc(t.minutes)+' min':''}</small></span><span class="points">+${t.xp}</span></button><button type="button" class="iconbtn" data-act="edit:${esc(t.id)}" aria-label="Edit ${esc(t.name)}">✎</button></div>`;}
 function todayView(){
+ const week=weeklyQuest();
  const d=dueTasks(),goal=target(),pct=goal?Math.min(100,Math.round(wins()/goal*100)):0, visible=d.filter(t=>filter==='all'||filter===t.area);const next=d.find(t=>!t.done);
- return `<section class="hero"><div><div class="eyebrow">${new Date().toLocaleDateString('en-LK',{weekday:'long',day:'numeric',month:'short'})} · Level ${level()}</div><h1>Let’s go, ${esc(S.name)}</h1><p>${next?'One useful move beats a perfect plan.':'A good day to rest or plan the next move.'}</p><div class="hero-xp"><div class="row"><span>${rank()}</span><span>${points()} XP today</span></div>${bar(levelBar(),'Level progress')}</div></div><div class="mascot" role="img" aria-label="Pip, your quest companion"><span>••</span>ᴗ<small>PIP</small></div></section>
- <section class="card quest" aria-label="Daily quest"><div class="row"><div><div class="eyebrow">Daily quest</div><h2>${S.claimed?'Chest opened!':goal?'Win '+goal+' small rep'+(goal===1?'':'s'):'A lighter day'}</h2></div><div class="quest-number">${Math.min(wins(),goal)} / ${goal}</div></div>${bar(pct,'Daily quest progress')}<div class="row"><p class="muted tiny">${S.claimed?'Bonus XP earned. The rest is up to you.':'Finish your daily target for a fixed +40 XP bonus.'}</p>${!S.claimed&&goal&&pct===100?btn('Open chest','claim'):''}</div></section>
+ return `<section class="hero"><div><div class="eyebrow">${new Date().toLocaleDateString('en-LK',{weekday:'long',day:'numeric',month:'short'})} · Level ${level()}</div><h1>Let’s go, ${esc(S.name)}</h1><p>${next?'One useful move beats a perfect plan.':'A good day to rest or plan the next move.'}</p><div class="hero-xp"><div class="row"><span>${rank()}</span><span>${points()} XP today</span></div>${bar(levelBar(),'Level progress')}</div></div>${pip()}</section>
+ <div class="quick" aria-label="Quest shortcuts"><button data-act="nav:path"><span aria-hidden="true">⚑</span>Level map</button><button data-act="nav:rewards"><span aria-hidden="true">★</span>Pip’s clubhouse</button><button data-act="reps"><span aria-hidden="true">✓</span>Today’s reps</button></div>
+ <section class="card quest" aria-label="Daily quest"><div class="row"><div><div class="eyebrow">Daily quest</div><h2>${S.claimed?'Chest opened!':goal?'Win '+goal+' small rep'+(goal===1?'':'s'):'A lighter day'}</h2></div><div class="quest-number" aria-label="${Math.min(wins(),goal)} of ${goal} reps completed">🎁 ${Math.min(wins(),goal)} / ${goal}</div></div>${bar(pct,'Daily quest progress')}<div class="row"><p class="muted tiny">${S.claimed?'Daily reward collected.':'Open the chest for +40 XP and +15 coins once per day.'}</p>${!S.claimed&&goal&&pct===100?btn('Open chest','claim'):''}</div></section>
+ <section class="card weekly"><div class="row"><div><div class="eyebrow">Weekly challenge</div><h2>Show up on 4 days</h2></div><span class="pill">${Math.min(week.count,4)} / 4 days</span></div>${bar(Math.min(week.count/4,1)*100,'Weekly challenge progress')}<div class="row"><p class="muted tiny">Resets Monday · 30 coins</p>${hasReward(week.id)?'<span class="pill earned">Claimed</span>':week.count>=4?btn('Claim','reward:'+week.id,'gold'):''}</div></section>
  <div class="category-scroll" aria-label="Filter today’s quests">${[['all','All'],...Object.entries(AREAS).map(([k,a])=>[k,a.icon+' '+a.label])].map(([k,n])=>`<button class="chip ${k===filter?'on':''}" aria-pressed="${k===filter}" data-act="filter:${k}">${n}</button>`).join('')}</div>
- <section class="card"><div class="row"><h2>Today’s reps</h2>${btn('+ Add','add','alt')}</div><div class="list">${visible.length?visible.map(taskLine).join(''):'<p class="muted">No reps scheduled in this area today.</p>'}</div></section>`;
+ <section class="card" id="today-reps"><div class="row"><h2>Today’s reps</h2>${btn('+ Add','add','alt')}</div><div class="list">${visible.length?visible.map(taskLine).join(''):'<p class="muted">No reps scheduled in this area today.</p>'}</div></section>`;
 }
 function money(n){return new Intl.NumberFormat('en-LK',{style:'currency',currency:'LKR',maximumFractionDigits:2}).format(Number(n)||0);}
 function areasView(){const month=DAY().slice(0,7),entries=S.ledger.filter(x=>x.date?.startsWith(month));const income=entries.filter(x=>x.type==='income').reduce((s,x)=>s+x.amount,0);const out=entries.filter(x=>x.type==='expense').reduce((s,x)=>s+x.amount,0);
@@ -87,9 +145,20 @@ function areasView(){const month=DAY().slice(0,7),entries=S.ledger.filter(x=>x.d
 }
 function pathView(){
  const week=Array.from({length:7},(_,i)=>dateShift(i-6)),used=activeSet();
- const nodes=[{at:0,n:'Start the trail'},{at:100,n:'Trailblazer'},{at:400,n:'Builder'},{at:900,n:'Pathfinder'},{at:1600,n:'Steady Flame'},{at:2500,n:'Momentum Master'}],next=nodes.find(n=>n.at>S.xp);
+ const next=trail.find(n=>n.at>S.xp);
  return lead('Your trail','Build a rhythm you can return to. A missed day doesn’t take away earned XP.','Progress')+
- `<div class="stack"><section class="card"><div class="row"><h2>Last 7 days</h2><span class="pill">${week.filter(d=>used.has(dateKey(d))).length} active</span></div><div class="wrap" style="margin-top:13px">${week.map(d=>`<span class="pill" title="${dateKey(d)}">${d.toLocaleDateString('en',{weekday:'short'})} ${used.has(dateKey(d))?'✓':'·'}</span>`).join('')}</div></section><section class="card"><div class="row"><h2>Level trail</h2><span class="pill">${next?next.at-S.xp+' XP to next':'Trail cleared'}</span></div><div class="timeline">${nodes.map(n=>`<div class="node ${n.at<=S.xp?'done':next===n?'next':''}">${n.at<=S.xp?'✓':'◇'} ${n.n} · ${n.at} XP</div>`).join('')}</div></section><section class="card"><div class="eyebrow">A gentle anchor</div><h2>Small deeds, done regularly</h2><p class="muted">XP only tracks your reps. It does not measure iman, worship, or your worth.</p><a href="https://sunnah.com/bukhari:6464" target="_blank" rel="noopener noreferrer">Sahih al-Bukhari 6464</a></section><section class="card stack"><div class="row"><h2>Private journal</h2>${btn('+ Entry','journal','alt')}</div>${S.journal.slice(-4).reverse().map(j=>`<div class="event"><strong>${esc(j.title)}</strong> <small class="muted">${esc(j.date)}</small><p>${esc(j.text)}</p></div>`).join('')||'<p class="muted">A few honest sentences are enough.</p>'}</section></div>`;
+ `<div class="stack"><section class="card"><div class="row"><h2>Last 7 days</h2><span class="pill">${week.filter(d=>used.has(dateKey(d))).length} active</span></div><div class="wrap" style="margin-top:13px">${week.map(d=>`<span class="pill" title="${dateKey(d)}">${d.toLocaleDateString('en',{weekday:'short'})} ${used.has(dateKey(d))?'✓':'·'}</span>`).join('')}</div></section><section class="card"><div class="row"><h2>Level trail</h2><span class="pill">${next?next.at-S.xp+' XP to next':'Trail cleared'}</span></div><ol class="timeline">${trail.map(n=>{
+ const done=n.at<=S.xp,current=next===n;
+ return `<li class="node ${done?'done':current?'next':''}" ${current?'aria-current="step"':''}><button class="node-button" data-act="checkpoint:${n.at}"><span class="node-medal" aria-hidden="true">${done?'✓':current?'⚑':'◇'}</span><span class="node-copy"><strong>${n.name}</strong><span>${n.at.toLocaleString()} XP · ${done?'Reached':current?'Up next':'Locked'}</span></span></button></li>`;
+ }).join('')}</ol></section><section class="card"><div class="eyebrow">A gentle anchor</div><h2>Small deeds, done regularly</h2><p class="muted">XP only tracks your reps. It does not measure iman, worship, or your worth.</p><a href="https://sunnah.com/bukhari:6464" target="_blank" rel="noopener noreferrer">Sahih al-Bukhari 6464</a></section><section class="card stack"><div class="row"><h2>Private journal</h2>${btn('+ Entry','journal','alt')}</div>${S.journal.slice(-4).reverse().map(j=>`<div class="event"><strong>${esc(j.title)}</strong> <small class="muted">${esc(j.date)}</small><p>${esc(j.text)}</p></div>`).join('')||'<p class="muted">A few honest sentences are enough.</p>'}</section></div>`;
+}
+function rewardsView(){
+ return `<section class="hero reward-hero"><div><div class="eyebrow">Rewards</div><h1>Pip’s clubhouse</h1><p>Level ${level()} · ${coins()} coins</p></div>${pip()}</section>
+ <div class="stack reward-sections"><section class="card stack"><h2>Outfit shop</h2><p class="muted">Earn coins from quests and badges to dress up Pip.</p><div class="cards shop-grid">${Object.entries(OUTFITS).map(([id,outfit])=>{
+  const equipped=S.outfit===id,owned=S.outfits.includes(id);
+  return `<article class="shop-item">${pip(id)}<h3>${outfit.name}</h3><button class="btn ${owned?'alt':'gold'}" data-act="equip:${id}" aria-label="${equipped?outfit.name+' equipped':owned?'Equip '+outfit.name:'Buy '+outfit.name+' for '+outfit.cost+' coins'}" ${equipped||(!owned&&coins()<outfit.cost)?'disabled':''}>${equipped?'Equipped':owned?'Equip':outfit.cost+' coins'}</button></article>`;
+ }).join('')}</div></section>
+ <section class="card stack"><h2>Achievement badges</h2><div class="stack">${MILESTONES.map(badge=>`<article class="achievement"><span class="badge" aria-hidden="true">${badge.icon}</span><div><h3>${badge.name}</h3><p class="muted tiny">${badge.description} · ${badge.coins} coins</p></div>${hasReward(badge.id)?'<span class="pill earned">Claimed</span>':badge.ready()?btn('Claim '+badge.coins+' coins','reward:'+badge.id,'gold'):'<span class="pill">Locked</span>'}</article>`).join('')}</div></section></div>`;
 }
 function coachView(){return lead('Coach','Think it through, then walk away with one clear next move.','A useful conversation')+`<div class="stack"><section class="card"><div class="row"><h2>What’s on your mind?</h2><span class="pill">${remoteAI&&apiKey?'Groq enabled':'Local coach'}</span></div><div class="category-scroll" aria-label="Coach topic">${Object.entries(AREAS).map(([k,a])=>`<button class="chip ${coachArea===k?'on':''}" aria-pressed="${coachArea===k}" data-act="coacharea:${k}">${a.label}</button>`).join('')}</div><div class="chat" role="log" aria-label="Coach conversation">${S.messages.slice(-18).map(m=>`<div class="bubble ${m.who==='me'?'me':''}">${esc(m.text)}${m.mode&&m.who!=='me'?`<small class="muted" style="display:block;margin-top:5px">${m.mode==='ai'?'Groq AI':m.mode==='offline'?'Local · provider unavailable':'Local'}</small>`:''}</div>`).join('')}${busy?'<div class="bubble">Thinking…</div>':''}</div><form class="chat-form" data-form="chat"><input id="chatmsg" name="question" aria-label="Message to your coach" placeholder="Tell me what feels stuck" maxlength="1500" required autocomplete="off"><button class="btn" ${busy?'disabled':''}>Send</button></form></section><section class="card stack"><h2>Try a prompt</h2><div class="wrap">${btn(AREAS[coachArea].prompt,'suggest','alt')}${btn('Make it a 5-minute move','short','soft')}</div><p class="muted tiny">Without Groq this is a rules-based coach. Optional Groq sends your typed message and eligible recent chat turns, never your journal, calendar, finances, or task list.</p></section></div>`;}
 function planView(){
@@ -110,7 +179,7 @@ function simpleForm(type){
  if(type==='journal')openDialog('Private journal entry',`<form class="form" data-form="journal"><label>Title<input name="title" maxlength="80" required></label><label>Your reflection<textarea name="text" rows="5" maxlength="3000" required></textarea></label><button class="btn">Save locally</button></form>`);
 }
 function go(next){view=next;render();window.scrollTo(0,0);}
-function render(){const was=document.activeElement?.closest('[data-act]')?.dataset.act;shell(({today:todayView,areas:areasView,path:pathView,coach:coachView,plan:planView}[view]||todayView)());if(was&&document.activeElement===document.body)[...$('#app').querySelectorAll('[data-act]')].find(el=>el.dataset.act===was)?.focus({preventScroll:true});let chat=$('.chat');if(chat)chat.scrollTop=chat.scrollHeight;}
+function render(){const was=document.activeElement?.closest('[data-act]')?.dataset.act;shell(({today:todayView,areas:areasView,path:pathView,rewards:rewardsView,coach:coachView,plan:planView}[view]||todayView)());if(was&&document.activeElement===document.body)[...$('#app').querySelectorAll('[data-act]')].find(el=>el.dataset.act===was)?.focus({preventScroll:true});let chat=$('.chat');if(chat)chat.scrollTop=chat.scrollHeight;}
 async function ask(q){
  q=String(q||'').trim();if(!q||busy)return;const openingKey=key,history=S.messages.slice();let shareWithAI=!!(remoteAI&&apiKey);busy=true;S.messages.push({who:'me',text:q,shareWithAI});S.messages=S.messages.slice(-60);save();render();
  let result;
@@ -164,6 +233,17 @@ document.addEventListener('click',e=>{
  if(a==='area'){filter=x;go('today');}
  if(a==='tick')toggle(x);
  if(a==='claim')claim();
+ if(a==='reward')claimReward(x);
+ if(a==='equip')equipOutfit(x);
+ if(a==='checkpoint'){
+  const checkpoint=trail.find(node=>node.at===Number(x));
+  if(checkpoint){
+   const remaining=checkpoint.at-S.xp;
+   const message=remaining>0?`${remaining.toLocaleString()} XP to reach this checkpoint. Complete reps and open daily chests to earn XP.`:`You reached this checkpoint at ${checkpoint.at.toLocaleString()} XP.`;
+   openDialog(checkpoint.name,`<p class="muted">${message}</p><div class="wrap checkpoint-actions">${btn('Back to map','close','alt')}${remaining>0?btn('Today’s reps','reps'):''}</div>`);
+  }
+ }
+ if(a==='reps'){close();if(view!=='today')go('today');$('#today-reps')?.scrollIntoView();}
  if(a==='add')editor();
  if(a==='edit')editor(S.tasks.find(t=>t.id===x));
  if(a==='delete'){openDialog('Remove this rep?',`<p class="muted">It won’t appear on future boards. XP already earned stays in your history.</p><div class="wrap" style="margin-top:15px">${btn('Keep it','close','soft')}${btn('Remove rep','confirmdelete:'+x,'danger')}</div>`);}

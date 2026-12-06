@@ -1,6 +1,6 @@
 # Habiction v2
 
-A mobile-first, light-mode PWA for five areas: job, business, marriage, finances, and habits. Run the daily quest, earn fixed XP, and progress along the trail. No streak penalties or paid/random rewards. Sound, haptics and reminders are opt-in.
+A mobile-first PWA for five areas: job, business, marriage, finances, and habits. Complete reps to earn XP, advance along the map, and collect coins from daily chests, weekly challenges, and achievement badges. Spend coins on outfits for Pip. No streak penalties or paid/random rewards. Sound, haptics and reminders are opt-in.
 
 ## Run and test
 
